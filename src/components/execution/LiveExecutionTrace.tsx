@@ -24,6 +24,7 @@ const LEGEND_ORDER: ExecutionComponentId[] = [
   'frontend',
   'api',
   'agent',
+  'rag',
   'mcp',
   'postgres',
 ];

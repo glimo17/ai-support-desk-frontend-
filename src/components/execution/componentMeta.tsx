@@ -24,6 +24,7 @@ export const COMPONENT_META: Record<ExecutionComponentId, ComponentMeta> = {
   frontend: { name: 'Frontend', tech: 'React', color: '#61dafb' },
   api: { name: 'API', tech: 'C# / .NET', color: '#c084fc' },
   agent: { name: 'AI Agent', tech: 'Python', color: '#fde047' },
+  rag: { name: 'RAG Vectorial', tech: 'FastAPI · pgvector', color: '#2dd4bf' },
   mcp: { name: 'MCP Server', tech: 'Model Context Protocol', color: '#fb923c' },
   postgres: { name: 'PostgreSQL', tech: 'Database', color: '#60a5fa' },
 };
@@ -62,6 +63,17 @@ function Glyph({ component }: { component: ExecutionComponentId }) {
           <path d="M12 7.5V4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
           <circle cx="12" cy="3.5" r="1.3" fill="currentColor" />
           <path d="M2.8 11.5v3M21.2 11.5v3" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
+      );
+    case 'rag':
+      // Vector search: magnifier plus nearest-neighbour points
+      return (
+        <svg viewBox="0 0 24 24" fill="none" width="100%" height="100%">
+          <circle cx="10" cy="10" r="5" stroke="currentColor" strokeWidth="1.7" />
+          <path d="M14 14l5 5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+          <circle cx="8" cy="9" r="1" fill="currentColor" />
+          <circle cx="12" cy="8" r="1" fill="currentColor" />
+          <circle cx="11" cy="12" r="1" fill="currentColor" />
         </svg>
       );
     case 'mcp':

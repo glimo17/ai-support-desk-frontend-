@@ -174,8 +174,8 @@ export function useExecutionTrace(): UseExecutionTrace {
       const apiEvent = makeEvent('api', 'POST /api/v1/agent/turns', {
         detail: 'ASP.NET Core API validates the request and forwards it to the agent',
       });
-      const agentEvent = makeEvent('agent', 'Reason with LLM (Ollama · llama3.2)', {
-        detail: 'Python agent plans the response and decides which tools to call',
+      const agentEvent = makeEvent('agent', 'Route intent & orchestrate turn', {
+        detail: 'Python agent selects the ticket-tool or RAG knowledge workflow',
       });
 
       const execution: Execution = {
@@ -267,7 +267,30 @@ export function useExecutionTrace(): UseExecutionTrace {
       }
 
       for (const tool of toolInvocations) {
-        const failed = /error|fail|blocked|required/i.test(tool.resultSummary);
+        const failed = /error|fail|blocked|required|unavailable/i.test(tool.resultSummary);
+
+        if (tool.toolName === 'rag_search') {
+          tail.push(
+            makeEvent('rag', 'POST /api/v1/search', {
+              detail: failed
+                ? 'RAG Vectorial could not retrieve project context'
+                : 'Embed the question and retrieve relevant project documentation',
+              args: tool.arguments,
+              result: tool.resultSummary,
+              status: failed ? 'failed' : 'completed',
+            })
+          );
+          tail.push(
+            makeEvent('postgres', failed ? 'pgvector search · not completed' : 'pgvector cosine similarity search', {
+              detail: failed
+                ? 'No vector result was confirmed because the RAG request failed'
+                : 'Rank active README chunks by vector similarity',
+              status: failed ? 'failed' : 'completed',
+            })
+          );
+          continue;
+        }
+
         tail.push(
           makeEvent('mcp', tool.toolName, {
             detail: failed

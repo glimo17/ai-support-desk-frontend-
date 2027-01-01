@@ -77,6 +77,7 @@ export type ExecutionComponentId =
   | 'frontend'
   | 'api'
   | 'agent'
+  | 'rag'
   | 'mcp'
   | 'postgres';
 
