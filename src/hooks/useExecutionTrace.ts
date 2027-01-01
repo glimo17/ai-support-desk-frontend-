@@ -24,6 +24,26 @@ import type {
 const REVEAL_DISPATCH_TO_API = 450;
 const REVEAL_API_TO_AGENT = 450;
 const TAIL_STAGGER = 320;
+const REVEAL_UI_STEP = 260;
+
+/**
+ * Describes a direct React -> C# API -> PostgreSQL operation (no agent / MCP),
+ * used to trace plain dashboard actions such as creating or listing tickets.
+ */
+export interface ApiCallSpec {
+  /** Title shown in the execution list. */
+  title: string;
+  /** Label for the initial React step (defaults to "Dispatch request"). */
+  requestLabel?: string;
+  /** Label for the C# API step, e.g. "POST /api/v1/tickets". */
+  apiLabel: string;
+  apiDetail?: string;
+  /** Label for the PostgreSQL step, e.g. 'INSERT INTO "Tickets"'. */
+  dbLabel: string;
+  dbDetail?: string;
+  /** Label for the final React render step (defaults to "Update dashboard"). */
+  renderLabel?: string;
+}
 
 function uid(): string {
   if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
@@ -80,6 +100,12 @@ export interface UseExecutionTrace {
   startExecution: (input: { conversationId: string; message: string }) => string;
   completeExecution: (id: string, toolInvocations: ToolInvocation[]) => void;
   failExecution: (id: string, message: string) => void;
+  /**
+   * Wrap a direct dashboard API call so it appears in the Live Trace as a
+   * React -> C# API -> PostgreSQL -> React pipeline. Returns the task's result
+   * (and rethrows its error) so callers use it transparently.
+   */
+  traceApiCall: <T>(spec: ApiCallSpec, task: () => Promise<T>) => Promise<T>;
 }
 
 export function useExecutionTrace(): UseExecutionTrace {
@@ -316,6 +342,130 @@ export function useExecutionTrace(): UseExecutionTrace {
     [clearTimers, patchExecution]
   );
 
+  const traceApiCall = useCallback(
+    <T,>(spec: ApiCallSpec, task: () => Promise<T>): Promise<T> => {
+      const start = Date.now();
+
+      const requestEvent = makeEvent('frontend', spec.requestLabel ?? 'Dispatch request', {
+        detail: 'React client issues the request to the API',
+        status: 'running',
+        revealed: true,
+        startedAt: start,
+      });
+      const apiEvent = makeEvent('api', spec.apiLabel, {
+        detail: spec.apiDetail ?? 'ASP.NET Core API handles the request',
+      });
+      const dbEvent = makeEvent('postgres', spec.dbLabel, { detail: spec.dbDetail });
+      const renderEvent = makeEvent('frontend', spec.renderLabel ?? 'Update dashboard', {
+        detail: 'React updates the UI with the result',
+      });
+
+      const execId = uid();
+      const execution: Execution = {
+        id: execId,
+        conversationId: 'dashboard',
+        title: spec.title,
+        status: 'running',
+        startedAt: start,
+        completedAt: null,
+        events: [requestEvent, apiEvent, dbEvent, renderEvent],
+      };
+
+      setExecutions((prev) => [execution, ...prev]);
+      setSelectedId(execId);
+
+      // Reveal the API step shortly after dispatch. The API step stays running
+      // until the real call settles, mirroring the agent pipeline.
+      addTimer(
+        execId,
+        setTimeout(() => {
+          const t = Date.now();
+          patchExecution(execId, (exec) => ({
+            ...exec,
+            events: exec.events.map((ev) => {
+              if (ev.id === requestEvent.id && ev.status === 'running') {
+                return {
+                  ...ev,
+                  status: 'completed',
+                  durationMs: ev.startedAt != null ? t - ev.startedAt : null,
+                };
+              }
+              if (ev.id === apiEvent.id && ev.status === 'pending') {
+                return { ...ev, status: 'running', revealed: true, startedAt: t };
+              }
+              return ev;
+            }),
+          }));
+        }, REVEAL_UI_STEP)
+      );
+
+      const settle = (ok: boolean, errMsg?: string) => {
+        clearTimers(execId);
+        const end = Date.now();
+        patchExecution(execId, (exec) => {
+          const events = exec.events.map((ev) => {
+            if (ev.id === requestEvent.id) {
+              return ev.status === 'completed'
+                ? ev
+                : {
+                    ...ev,
+                    status: 'completed' as const,
+                    revealed: true,
+                    durationMs: ev.startedAt != null ? end - ev.startedAt : null,
+                  };
+            }
+            if (ev.id === apiEvent.id) {
+              const startedAt = ev.startedAt ?? start;
+              return {
+                ...ev,
+                revealed: true,
+                startedAt,
+                status: ok ? ('completed' as const) : ('failed' as const),
+                durationMs: end - startedAt,
+              };
+            }
+            return ev;
+          });
+          return {
+            ...exec,
+            status: ok ? 'completed' : 'failed',
+            completedAt: end,
+            error: ok ? undefined : errMsg,
+            events,
+          };
+        });
+
+        // On success, reveal the DB + render steps progressively.
+        if (ok) {
+          [dbEvent, renderEvent].forEach((ev, index) => {
+            addTimer(
+              execId,
+              setTimeout(() => {
+                patchEvent(execId, ev.id, (cur) => ({
+                  ...cur,
+                  revealed: true,
+                  status: 'completed',
+                }));
+              }, TAIL_STAGGER * (index + 1))
+            );
+          });
+        }
+      };
+
+      return task().then(
+        (result) => {
+          settle(true);
+          return result;
+        },
+        (err) => {
+          settle(false, err?.message || 'Request failed');
+          throw err;
+        }
+      );
+    },
+    [addTimer, clearTimers, patchEvent, patchExecution]
+  );
+
   return {
     executions,
     selectedId,
@@ -323,5 +473,6 @@ export function useExecutionTrace(): UseExecutionTrace {
     startExecution,
     completeExecution,
     failExecution,
+    traceApiCall,
   };
 }

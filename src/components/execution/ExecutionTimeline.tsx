@@ -26,7 +26,10 @@ export function ExecutionTimeline({ execution, autoFollow }: ExecutionTimelinePr
   const stickToBottomRef = useRef(true);
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
-  const revealedCount = execution.events.filter((e) => e.revealed).length;
+  // Only revealed events are rendered, so pending steps don't leave gaps and
+  // each card animates in on mount as it becomes revealed.
+  const visibleEvents = execution.events.filter((e) => e.revealed);
+  const revealedCount = visibleEvents.length;
 
   const handleToggle = useCallback((eventId: string) => {
     setExpandedId((cur) => (cur === eventId ? null : eventId));
@@ -93,12 +96,12 @@ export function ExecutionTimeline({ execution, autoFollow }: ExecutionTimelinePr
       )}
 
       <div className="xt-timeline">
-        {execution.events.map((event, index) => (
+        {visibleEvents.map((event, index) => (
           <ExecutionEventCard
             key={event.id}
             event={event}
             executionId={execution.id}
-            isLast={index === execution.events.length - 1}
+            isLast={index === visibleEvents.length - 1}
             expanded={expandedId === event.id}
             onToggle={handleToggle}
           />

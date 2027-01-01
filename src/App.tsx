@@ -51,7 +51,25 @@ function App() {
       if (statusFilter) filters.status = statusFilter;
       if (priorityFilter) filters.priority = priorityFilter;
 
-      const response = await ticketsApi.list(filters);
+      const activeFilters = [
+        statusFilter && `status=${statusFilter}`,
+        priorityFilter && `priority=${priorityFilter}`,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+
+      const response = await trace.traceApiCall(
+        {
+          title: activeFilters ? `List tickets (${activeFilters})` : 'List tickets',
+          requestLabel: 'Load dashboard',
+          apiLabel: 'GET /api/v1/tickets',
+          apiDetail: 'ASP.NET Core API queries tickets with optional filters',
+          dbLabel: 'SELECT * FROM "Tickets"',
+          dbDetail: 'Read tickets ordered by creation date',
+          renderLabel: 'Render ticket list',
+        },
+        () => ticketsApi.list(filters)
+      );
       setTickets(response.tickets);
     } catch (err: any) {
       setTicketError(err.message || 'Failed to load tickets');
@@ -70,12 +88,24 @@ function App() {
     description: string,
     priority: TicketPriority
   ) => {
-    const newTicket = await ticketsApi.create({
-      title,
-      description,
-      priority,
-      userId: DEMO_USER_ID,
-    });
+    const newTicket = await trace.traceApiCall(
+      {
+        title: `Create ticket: ${title}`,
+        requestLabel: 'Submit create form',
+        apiLabel: 'POST /api/v1/tickets',
+        apiDetail: 'Validate the payload and create a ticket',
+        dbLabel: 'INSERT INTO "Tickets"',
+        dbDetail: 'Persist the new ticket row',
+        renderLabel: 'Add ticket to dashboard',
+      },
+      () =>
+        ticketsApi.create({
+          title,
+          description,
+          priority,
+          userId: DEMO_USER_ID,
+        })
+    );
 
     // Add to list if it matches current filters
     const matchesStatus = !statusFilter || newTicket.status === statusFilter;
@@ -88,7 +118,18 @@ function App() {
 
   // Update ticket status
   const handleStatusUpdate = async (ticketId: string, newStatus: TicketStatus) => {
-    const updatedTicket = await ticketsApi.updateStatus(ticketId, { status: newStatus });
+    const updatedTicket = await trace.traceApiCall(
+      {
+        title: `Update status → ${newStatus}`,
+        requestLabel: 'Change ticket status',
+        apiLabel: 'PATCH /api/v1/tickets/{id}/status',
+        apiDetail: 'Validate and update the ticket status',
+        dbLabel: 'UPDATE "Tickets" SET "Status"',
+        dbDetail: 'Write the new ticket status',
+        renderLabel: 'Refresh ticket',
+      },
+      () => ticketsApi.updateStatus(ticketId, { status: newStatus })
+    );
 
     // Update in list
     setTickets(
