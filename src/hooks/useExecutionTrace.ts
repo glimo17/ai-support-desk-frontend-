@@ -252,11 +252,27 @@ export function useExecutionTrace(): UseExecutionTrace {
 
       // Build the tail of the pipeline from the real tool invocations.
       const tail: ExecutionEvent[] = [];
+
+      // A conversational response (greeting, clarification, missing ticket
+      // fields) intentionally has no MCP/DB steps. Make that decision visible
+      // instead of leaving viewers wondering whether tracing missed something.
+      if (toolInvocations.length === 0) {
+        tail.push(
+          makeEvent('agent', 'No tool operation required', {
+            detail:
+              'The agent resolved this turn conversationally; MCP and PostgreSQL were not invoked',
+            status: 'completed',
+          })
+        );
+      }
+
       for (const tool of toolInvocations) {
-        const failed = /error|fail/i.test(tool.resultSummary);
+        const failed = /error|fail|blocked|required/i.test(tool.resultSummary);
         tail.push(
           makeEvent('mcp', tool.toolName, {
-            detail: 'MCP server exposes the API operation as a callable tool',
+            detail: failed
+              ? 'MCP tool returned an error; no successful operation was confirmed'
+              : 'MCP server exposes the API operation as a callable tool',
             args: tool.arguments,
             result: tool.resultSummary,
             status: failed ? 'failed' : 'completed',
@@ -264,10 +280,16 @@ export function useExecutionTrace(): UseExecutionTrace {
         );
         const sql = sqlForTool(tool.toolName);
         tail.push(
-          makeEvent('postgres', sql.title, {
-            detail: sql.detail,
-            status: failed ? 'failed' : 'completed',
-          })
+          makeEvent(
+            'postgres',
+            failed ? `${sql.title} · not completed` : sql.title,
+            {
+              detail: failed
+                ? 'No database change was confirmed because the tool operation failed'
+                : sql.detail,
+              status: failed ? 'failed' : 'completed',
+            }
+          )
         );
       }
       tail.push(
