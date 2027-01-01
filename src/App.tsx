@@ -8,6 +8,8 @@ import { TicketFilters } from './components/TicketFilters';
 import { CreateTicketForm } from './components/CreateTicketForm';
 import { TicketDetail } from './components/TicketDetail';
 import { ChatPanel } from './components/ChatPanel';
+import { LiveExecutionTrace } from './components/execution/LiveExecutionTrace';
+import { useExecutionTrace } from './hooks/useExecutionTrace';
 import { ticketsApi, agentApi } from './api/client';
 import type {
   Ticket,
@@ -34,7 +36,10 @@ function App() {
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
 
   // Active tab
-  const [activeTab, setActiveTab] = useState<'tickets' | 'chat'>('tickets');
+  const [activeTab, setActiveTab] = useState<'tickets' | 'chat' | 'trace'>('tickets');
+
+  // Live execution trace
+  const trace = useExecutionTrace();
 
   // Load tickets
   const loadTickets = async () => {
@@ -107,12 +112,30 @@ function App() {
     };
     setChatMessages([...chatMessages, userMessage]);
 
-    // Send to agent
-    const response = await agentApi.sendTurn({
+    // Start a live execution trace for this turn.
+    const executionId = trace.startExecution({
       conversationId: CONVERSATION_ID,
-      userId: DEMO_USER_ID,
       message,
     });
+
+    let response;
+    try {
+      // Send to agent
+      response = await agentApi.sendTurn({
+        conversationId: CONVERSATION_ID,
+        userId: DEMO_USER_ID,
+        message,
+      });
+    } catch (err: any) {
+      trace.failExecution(
+        executionId,
+        err?.message || 'The agent service did not complete the request'
+      );
+      throw err;
+    }
+
+    // Feed the real tool invocations into the execution trace.
+    trace.completeExecution(executionId, response.toolInvocations);
 
     // Add agent response to chat
     const agentMessage: ChatMessage = {
@@ -152,10 +175,29 @@ function App() {
         >
           AI Assistant
         </button>
+        <button
+          className={activeTab === 'trace' ? 'tab-active' : 'tab'}
+          onClick={() => setActiveTab('trace')}
+        >
+          Live Trace
+          {trace.executions.some((e) => e.status === 'running') && (
+            <span
+              style={{
+                display: 'inline-block',
+                width: 7,
+                height: 7,
+                marginLeft: 8,
+                borderRadius: '50%',
+                background: '#22c55e',
+                verticalAlign: 'middle',
+              }}
+            />
+          )}
+        </button>
       </div>
 
       <main className="main">
-        {activeTab === 'tickets' ? (
+        {activeTab === 'tickets' && (
           <div className="tickets-container">
             <CreateTicketForm userId={DEMO_USER_ID} onSubmit={handleCreateTicket} />
 
@@ -198,15 +240,28 @@ function App() {
               />
             )}
           </div>
-        ) : (
-          <div className="chat-container">
-            <ChatPanel
-              conversationId={CONVERSATION_ID}
-              userId={DEMO_USER_ID}
-              messages={chatMessages}
-              onSendMessage={handleSendMessage}
-            />
-          </div>
+        )}
+
+        {/* Chat stays mounted so an in-flight turn is never interrupted when
+            the user switches over to watch the Live Trace. */}
+        <div
+          className="chat-container"
+          style={{ display: activeTab === 'chat' ? 'block' : 'none' }}
+        >
+          <ChatPanel
+            conversationId={CONVERSATION_ID}
+            userId={DEMO_USER_ID}
+            messages={chatMessages}
+            onSendMessage={handleSendMessage}
+          />
+        </div>
+
+        {activeTab === 'trace' && (
+          <LiveExecutionTrace
+            executions={trace.executions}
+            selectedId={trace.selectedId}
+            onSelect={trace.selectExecution}
+          />
         )}
       </main>
     </div>
